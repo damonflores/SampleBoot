@@ -19,6 +19,9 @@
   last frame is now sent (`DIRTYFB` with a clip), where the display driver
   takes it; otherwise whole frames as before. The log now gives the time per
   page flip and per partial update.
+  On a real MPC Sample with 1.4.0.8: 46 frames instead of 17; a whole frame
+  takes 52 ms over SPI, a partial update of 7 rows 1.9 ms on average
+  ([#8](https://github.com/pxcm/SampleBoot/issues/8)).
 
 ## 1.0.4
 
