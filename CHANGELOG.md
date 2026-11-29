@@ -1,5 +1,19 @@
 # Changelog
 
+
+## Unreleased
+
+- **Menu visible on a real MPC with firmware 1.4.0.8** ([#6](https://github.com/pxcm/SampleBoot/issues/6)).
+  The 1.4.0.8 kernel has no `/dev/fb0`: the screen stays black while the
+  encoder and the beeps work. `sampleboot-ui` now falls back to DRM/KMS
+  (`/dev/dri/card*`, dumb buffers and page flips, as the stock app). The log
+  names the DRM driver, connector and mode. New: `--dri`, `--rotate`, and
+  `ROTATE` in `sampleboot.conf` (default `auto`).
+- Tested on a real MPC Sample with 1.4.0.8: DRM driver `st7796s` (SPI
+  connector), mode 320×240, no rotation needed. The menu is visible, and
+  Melodee and the stock firmware start from it. SampQOL still doesn't run on
+  1.4 (no app after 60 s, SampleBoot starts the stock app).
+
 ## 1.0.4
 
 **Added**

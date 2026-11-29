@@ -2,7 +2,8 @@
  * SampleBoot - full-screen boot selector UI for the Akai MPC Sample.
  *
  * Lists the stock firmware and every OS folder in <autorun>/mods, shows each
- * one's image (or a generated title screen) on the 320x240 framebuffer, reads
+ * one's image (or a generated title screen) on the 320x240 screen (/dev/fb0,
+ * or DRM/KMS where there is no fb0, as on firmware 1.4.0.8), reads
  * the surface encoder (raw MIDI) and the power button (evdev), and prints the
  * chosen entry's id ("stock" or the folder name) on stdout. Starting the
  * chosen system is left to the calling script.
@@ -24,6 +25,9 @@
 #include <math.h>
 #include <sound/asound.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -646,8 +650,232 @@ static void draw_starting(int sel) {
     text_center(&FONT_NAME, W / 2, H - 17, buf, W - 24, th.bot_name);
 }
 
+/* ------------------------------------------------------------------ display */
+/* Two ways to the screen:
+ *  - /dev/fb0 (firmware 1.3.0.12): one BGRX frame written at offset 0;
+ *  - DRM/KMS (firmware 1.4.0.8, whose kernel has no fbdev emulation, so no
+ *    /dev/fb0): the SPI panel (panel-mipi-dbi) behind /dev/dri/card*, driven
+ *    as the stock app does, with dumb buffers, SETCRTC and page flips. A tiny
+ *    SPI panel only refreshes on a commit, so every frame is flipped (or, if
+ *    the driver refuses flips, marked dirty, or set again with SETCRTC).
+ * Plain kernel ioctls, no libdrm: the binary stays static. */
 static int fb_fd = -1;
+static const char *opt_dri = NULL;        /* NULL = first usable /dev/dri/card0..7 */
+static const char *opt_rotate = "auto";   /* auto, 0, 90, 180, 270 */
+
+static struct {
+    int fd, w, h, rot, cur, pending, method;   /* method: 0 flip, 1 dirtyfb, 2 setcrtc */
+    uint32_t crtc, conn, fb_id[2], handle[2], pitch;
+    uint64_t size;
+    uint8_t *map[2];
+    struct drm_mode_modeinfo mode;
+} kms = {.fd = -1};
+
+static int xioctl(int fd, unsigned long req, void *arg) {
+    int r;
+    do r = ioctl(fd, req, arg); while (r < 0 && (errno == EINTR || errno == EAGAIN));
+    return r;
+}
+
+static void kms_close(void) {
+    for (int b = 0; b < 2; b++) {
+        if (kms.map[b] && kms.map[b] != MAP_FAILED) munmap(kms.map[b], kms.size);
+        if (kms.fb_id[b]) xioctl(kms.fd, DRM_IOCTL_MODE_RMFB, &kms.fb_id[b]);
+        if (kms.handle[b]) { struct drm_mode_destroy_dumb d = {.handle = kms.handle[b]}; xioctl(kms.fd, DRM_IOCTL_MODE_DESTROY_DUMB, &d); }
+        kms.map[b] = NULL; kms.fb_id[b] = kms.handle[b] = 0;
+    }
+    if (kms.fd >= 0) close(kms.fd);
+    kms.fd = -1;
+}
+
+/* Waits up to ms for the pending page flip to complete. */
+static void kms_wait_flip(int ms) {
+    double until = now_s() + ms / 1000.0;
+    while (kms.pending) {
+        int left = (int)((until - now_s()) * 1000);
+        if (left <= 0) { kms.pending = 0; break; }   /* lost event: go on */
+        struct pollfd p = {.fd = kms.fd, .events = POLLIN};
+        if (poll(&p, 1, left) <= 0) continue;
+        char buf[1024];
+        ssize_t n = read(kms.fd, buf, sizeof buf);
+        for (ssize_t o = 0; n > 0 && o + (ssize_t)sizeof(struct drm_event) <= n;) {
+            struct drm_event *e = (struct drm_event *)(buf + o);
+            if (e->type == DRM_EVENT_FLIP_COMPLETE) kms.pending = 0;
+            if (e->length < sizeof *e) break;
+            o += e->length;
+        }
+    }
+}
+
+static const char *conn_type(uint32_t t) {
+    static const char *names[] = {"Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A", "Composite", "SVIDEO", "LVDS",
+        "Component", "DIN", "DP", "HDMI-A", "HDMI-B", "TV", "eDP", "Virtual", "DSI", "DPI", "Writeback", "SPI", "USB"};
+    return t < sizeof names / sizeof names[0] ? names[t] : "?";
+}
+
+/* Opens one DRM card and sets the panel up; 0 on success. */
+static int kms_open(const char *path) {
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) { if (errno != ENOENT) logf_("kms: cannot open %s: %s", path, strerror(errno)); return -1; }
+    kms.fd = fd;
+    char drv[64] = "";
+    struct drm_version ver = {.name = drv, .name_len = sizeof drv - 1};
+    xioctl(fd, DRM_IOCTL_VERSION, &ver);
+    if (xioctl(fd, DRM_IOCTL_SET_MASTER, NULL) < 0 && errno != EINVAL)
+        logf_("kms: %s: not DRM master (%s): another program may still hold the screen", path, strerror(errno));
+    struct drm_get_cap cap = {.capability = DRM_CAP_DUMB_BUFFER};
+    if (xioctl(fd, DRM_IOCTL_GET_CAP, &cap) < 0 || !cap.value) { logf_("kms: %s (%s): no dumb buffers", path, drv); goto fail; }
+
+    struct drm_mode_card_res res = {0};
+    if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0 || !res.count_connectors || !res.count_crtcs) {
+        logf_("kms: %s (%s): no connectors or CRTCs", path, drv); goto fail;
+    }
+    uint32_t conns[32], crtcs[32], encs[32], fbs[32];
+    if (res.count_connectors > 32) res.count_connectors = 32;
+    if (res.count_crtcs > 32) res.count_crtcs = 32;
+    if (res.count_encoders > 32) res.count_encoders = 32;
+    if (res.count_fbs > 32) res.count_fbs = 32;
+    res.connector_id_ptr = (uintptr_t)conns; res.crtc_id_ptr = (uintptr_t)crtcs;
+    res.encoder_id_ptr = (uintptr_t)encs; res.fb_id_ptr = (uintptr_t)fbs;
+    if (xioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) < 0) { logf_("kms: GETRESOURCES: %s", strerror(errno)); goto fail; }
+    if (res.count_connectors > 32) res.count_connectors = 32;
+    if (res.count_crtcs > 32) res.count_crtcs = 32;
+
+    for (uint32_t c = 0; c < res.count_connectors && !kms.crtc; c++) {
+        struct drm_mode_get_connector gc = {.connector_id = conns[c]};
+        if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &gc) < 0) continue;   /* probes the modes */
+        if (gc.connection != 1 || !gc.count_modes) {
+            logf_("kms: connector %u (%s): %s, %u modes", conns[c], conn_type(gc.connector_type),
+                  gc.connection == 1 ? "connected" : "not connected", gc.count_modes);
+            continue;
+        }
+        uint32_t nm = gc.count_modes, ne = gc.count_encoders;
+        struct drm_mode_modeinfo *modes = calloc(nm, sizeof *modes);
+        uint32_t *cencs = calloc(ne ? ne : 1, sizeof *cencs);
+        if (!modes || !cencs) { free(modes); free(cencs); continue; }
+        struct drm_mode_get_connector g2 = {.connector_id = conns[c], .count_modes = nm, .modes_ptr = (uintptr_t)modes,
+                                            .count_encoders = ne, .encoders_ptr = (uintptr_t)cencs};
+        if (xioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &g2) < 0) { free(modes); free(cencs); continue; }
+        if (g2.count_modes < nm) nm = g2.count_modes;
+        if (g2.count_encoders < ne) ne = g2.count_encoders;
+        if (!nm) { free(modes); free(cencs); continue; }
+        int m = 0;
+        for (uint32_t i = 0; i < nm; i++) if (modes[i].type & DRM_MODE_TYPE_PREFERRED) { m = (int)i; break; }
+        kms.mode = modes[m];
+
+        /* The CRTC: the one already driving this connector, else the first one an encoder can use. */
+        uint32_t crtc = 0;
+        if (g2.encoder_id) {
+            struct drm_mode_get_encoder ge = {.encoder_id = g2.encoder_id};
+            if (xioctl(fd, DRM_IOCTL_MODE_GETENCODER, &ge) == 0) crtc = ge.crtc_id;
+        }
+        for (uint32_t e = 0; e < ne && !crtc; e++) {
+            struct drm_mode_get_encoder ge = {.encoder_id = cencs[e]};
+            if (xioctl(fd, DRM_IOCTL_MODE_GETENCODER, &ge) < 0) continue;
+            for (uint32_t k = 0; k < res.count_crtcs && !crtc; k++) if (ge.possible_crtcs & (1u << k)) crtc = crtcs[k];
+        }
+        free(modes); free(cencs);
+        if (!crtc) { logf_("kms: connector %u: no usable CRTC", conns[c]); continue; }
+        kms.crtc = crtc; kms.conn = conns[c];
+        logf_("kms: %s (%s), connector %u (%s), CRTC %u, mode %s %ux%u@%u", path, drv, kms.conn,
+              conn_type(gc.connector_type), kms.crtc, kms.mode.name, kms.mode.hdisplay, kms.mode.vdisplay, kms.mode.vrefresh);
+    }
+    if (!kms.crtc) { logf_("kms: %s (%s): no connected display", path, drv); goto fail; }
+    kms.w = kms.mode.hdisplay; kms.h = kms.mode.vdisplay;
+
+    for (int b = 0; b < 2; b++) {
+        struct drm_mode_create_dumb cd = {.width = (uint32_t)kms.w, .height = (uint32_t)kms.h, .bpp = 32};
+        if (xioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd) < 0) { logf_("kms: CREATE_DUMB: %s", strerror(errno)); goto fail; }
+        kms.handle[b] = cd.handle; kms.pitch = cd.pitch; kms.size = cd.size;
+        struct drm_mode_fb_cmd fc = {.width = (uint32_t)kms.w, .height = (uint32_t)kms.h, .pitch = cd.pitch,
+                                     .bpp = 32, .depth = 24, .handle = cd.handle};   /* XRGB8888 = BGRX in memory */
+        if (xioctl(fd, DRM_IOCTL_MODE_ADDFB, &fc) < 0) { logf_("kms: ADDFB: %s", strerror(errno)); goto fail; }
+        kms.fb_id[b] = fc.fb_id;
+        struct drm_mode_map_dumb md = {.handle = cd.handle};
+        if (xioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &md) < 0) { logf_("kms: MAP_DUMB: %s", strerror(errno)); goto fail; }
+        kms.map[b] = mmap(NULL, kms.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)md.offset);
+        if (kms.map[b] == MAP_FAILED) { kms.map[b] = NULL; logf_("kms: mmap: %s", strerror(errno)); goto fail; }
+        memset(kms.map[b], 0, kms.size);
+    }
+    struct drm_mode_crtc sc = {.set_connectors_ptr = (uintptr_t)&kms.conn, .count_connectors = 1,
+                               .crtc_id = kms.crtc, .fb_id = kms.fb_id[0], .mode_valid = 1, .mode = kms.mode};
+    if (xioctl(fd, DRM_IOCTL_MODE_SETCRTC, &sc) < 0) { logf_("kms: SETCRTC: %s", strerror(errno)); goto fail; }
+    kms.cur = 0;
+
+    /* 320x240 shown as it is (centred on a larger mode); a portrait 240x320
+     * mode is turned a quarter, unless --rotate says otherwise. */
+    if (!strcmp(opt_rotate, "auto")) kms.rot = (kms.w < W && kms.h >= W && kms.w >= H) ? 90 : 0;
+    else kms.rot = atoi(opt_rotate);
+    if (kms.rot != 0 && kms.rot != 90 && kms.rot != 180 && kms.rot != 270) kms.rot = 0;
+    logf_("kms: pitch %u, rotation %d", kms.pitch, kms.rot);
+    return 0;
+fail:
+    kms_close();
+    memset(&kms, 0, sizeof kms); kms.fd = -1;
+    return -1;
+}
+
+static void display_open(void) {
+    if (opt_dri) { if (kms_open(opt_dri) == 0) return; }
+    else {
+        fb_fd = open(opt_fb, O_WRONLY | O_CLOEXEC);
+        if (fb_fd >= 0) return;
+        int e = errno;
+        for (int i = 0; i < 8; i++) {
+            char p[32]; snprintf(p, sizeof p, "/dev/dri/card%d", i);
+            if (kms_open(p) == 0) { logf_("%s: %s, using DRM/KMS", opt_fb, strerror(e)); return; }
+        }
+        logf_("cannot open %s: %s", opt_fb, strerror(e));
+    }
+    logf_("no display found (menu not visible)");
+}
+
+static void display_close(void) {
+    if (fb_fd >= 0) close(fb_fd);
+    fb_fd = -1;
+    if (kms.fd >= 0) { kms_wait_flip(100); kms_close(); }
+}
+
+static void kms_present(void) {
+    int b = kms.method == 0 ? !kms.cur : kms.cur;
+    kms_wait_flip(100);             /* buffer b may still be on screen until the last flip is done */
+    uint8_t *base = kms.map[b];
+    int vw = (kms.rot == 90 || kms.rot == 270) ? H : W, vh = (kms.rot == 90 || kms.rot == 270) ? W : H;
+    int ox = kms.w > vw ? (kms.w - vw) / 2 : 0, oy = kms.h > vh ? (kms.h - vh) / 2 : 0;
+    for (int y = 0; y < vh && y + oy < kms.h; y++) {
+        uint32_t *row = (uint32_t *)(base + (size_t)(y + oy) * kms.pitch) + ox;
+        for (int x = 0; x < vw && x + ox < kms.w; x++) {
+            int sx, sy;
+            switch (kms.rot) {
+            case 90:  sx = y;          sy = H - 1 - x; break;
+            case 180: sx = W - 1 - x;  sy = H - 1 - y; break;
+            case 270: sx = W - 1 - y;  sy = x;         break;
+            default:  sx = x;          sy = y;
+            }
+            row[x] = fb[sy * W + sx] & 0xffffff;
+        }
+    }
+    if (kms.method == 0) {
+        struct drm_mode_crtc_page_flip pf = {.crtc_id = kms.crtc, .fb_id = kms.fb_id[b], .flags = DRM_MODE_PAGE_FLIP_EVENT};
+        if (xioctl(kms.fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0) { kms.pending = 1; kms.cur = b; return; }
+        logf_("kms: PAGE_FLIP: %s, trying DIRTYFB", strerror(errno));
+        kms.method = 1;
+        memcpy(kms.map[kms.cur], kms.map[b], kms.size);   /* draw on the buffer on screen from now on */
+    }
+    if (kms.method == 1) {
+        struct drm_clip_rect clip = {0, 0, (unsigned short)kms.w, (unsigned short)kms.h};
+        struct drm_mode_fb_dirty_cmd dc = {.fb_id = kms.fb_id[kms.cur], .num_clips = 1, .clips_ptr = (uintptr_t)&clip};
+        if (xioctl(kms.fd, DRM_IOCTL_MODE_DIRTYFB, &dc) == 0) return;
+        logf_("kms: DIRTYFB: %s, using SETCRTC", strerror(errno));
+        kms.method = 2;
+    }
+    struct drm_mode_crtc sc = {.set_connectors_ptr = (uintptr_t)&kms.conn, .count_connectors = 1,
+                               .crtc_id = kms.crtc, .fb_id = kms.fb_id[kms.cur], .mode_valid = 1, .mode = kms.mode};
+    if (xioctl(kms.fd, DRM_IOCTL_MODE_SETCRTC, &sc) < 0) logf_("kms: SETCRTC: %s", strerror(errno));
+}
+
 static void present(void) {
+    if (kms.fd >= 0) { kms_present(); return; }
     static uint8_t out[FRAME_BYTES];
     for (int i = 0; i < W * H; i++) {
         uint32_t p = fb[i];
@@ -1315,6 +1543,7 @@ static void countdown_beep(int n) {
 static void usage(void) {
     fprintf(stderr, "usage: sampleboot-ui --autorun DIR [--last ID] [--timeout S] [--timeout-browse S] [--beep 0-100]\n"
                     "       [--splash dark|light|off] [--splash-time S] [--fb PATH]\n"
+                    "       [--dri /dev/dri/cardN] [--rotate auto|0|90|180|270]\n"
                     "       [--cards PATH] [--snd DIR] [--input-class DIR] [--input-dir DIR] [--stock-bin PATH]\n"
                     "       sampleboot-ui --script DIR   (print the start script of an OS folder: autorun.json, else autorun.sh)\n"
                     "       sampleboot-ui --surface-busy   (exit 0 and print \"pid name\" if a process holds the surface port)\n"
@@ -1359,6 +1588,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(a, "--sys")) opt_sys = v;
         else if (!strcmp(a, "--codec-clock")) opt_clk = v;
         else if (!strcmp(a, "--fb")) opt_fb = v;
+        else if (!strcmp(a, "--dri")) opt_dri = v;
+        else if (!strcmp(a, "--rotate")) opt_rotate = v;
         else if (!strcmp(a, "--cards")) opt_cards = v;
         else if (!strcmp(a, "--snd")) opt_snd = v;
         else if (!strcmp(a, "--input-class")) opt_input_class = v;
@@ -1406,8 +1637,7 @@ int main(int argc, char **argv) {
     int sel = 0;
     for (int i = 0; i < n_entries; i++) if (!strcmp(entries[i].id, opt_last)) sel = i;
 
-    fb_fd = open(opt_fb, O_WRONLY | O_CLOEXEC);
-    if (fb_fd < 0) logf_("cannot open %s: %s (menu not visible)", opt_fb, strerror(errno));
+    display_open();
     int midi = open_surface_midi(), pwr = open_power_button();
     /* The audio opens with the menu. Opening it can click a little (the
      * speaker's amplifier, the outputs): heard as the menu appears, which is
@@ -1488,7 +1718,7 @@ int main(int argc, char **argv) {
         if (midi >= 0) close(midi);
         if (pwr >= 0) close(pwr);
         draw_message("Switching off\xe2\x80\xa6"); present();
-        if (fb_fd >= 0) close(fb_fd);
+        display_close();
         printf("__poweroff\n");
         fflush(stdout);
         return 0;
@@ -1497,7 +1727,7 @@ int main(int argc, char **argv) {
     if (pwr >= 0) close(pwr);
     logf_("selected: %s", entries[sel].id);
     draw_starting(sel); present();
-    if (fb_fd >= 0) close(fb_fd);
+    display_close();
     printf("%s\n", entries[sel].id);
     fflush(stdout);
     return 0;

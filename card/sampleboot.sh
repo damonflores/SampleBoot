@@ -26,6 +26,7 @@ ROOT_FILES="mpcqol.conf"   # files OSes keep at the card root and read from "the
 SPLASH=dark         # splash screen: dark, light, off, or <name> for splash-<name>.png
 SPLASH_TIME=2       # seconds it stays on screen
 BOOT_HISTORY=10     # boots kept in boot-history.log (0 = none)
+ROTATE=auto         # screen rotation on DRM/KMS (firmware 1.4): auto, 0, 90, 180, 270
 # (the colours in sampleboot.conf are read by sampleboot-ui itself)
 WATCH_PROCS="MPC Sample|sample-base|mpcsimple"   # processes that mean "an app is running"
 [ -f "$B/sampleboot.conf" ] && . "$B/sampleboot.conf"
@@ -88,7 +89,7 @@ killall "MPC Sample" 2>/dev/null
 
 id=$("$RUN/sampleboot-ui" --autorun "$DIR" --last "$last" --timeout "$TIMEOUT" \
     --timeout-browse "$TIMEOUT_BROWSE" --beep "$BEEP" \
-    --splash "$SPLASH" --splash-time "$SPLASH_TIME")
+    --splash "$SPLASH" --splash-time "$SPLASH_TIME" --rotate "$ROTATE")
 rc=$?
 [ $rc -eq 0 ] && [ -n "$id" ] || { log "sampleboot-ui failed (exit $rc)"; stock; }
 if [ "$id" = __poweroff ]; then

@@ -23,7 +23,13 @@ and using it, see the [README](../README.md).
   per power-on (a marker in `/run`). The script stops the stock app
   (`ac50.service`) and runs `sampleboot-ui` from RAM.
 - `sampleboot-ui` is a small static aarch64 program. It writes 320×240 BGRX
-  frames to `/dev/fb0` and reads the encoder from the raw MIDI port of the
+  frames to `/dev/fb0`. Where there is no `/dev/fb0` (firmware 1.4.0.8: its
+  kernel has no fbdev emulation, the SPI panel is only reachable through
+  DRM), it drives the first connected display on `/dev/dri/card*` as the
+  stock app does: two XRGB8888 dumb buffers, `SETCRTC`, then a page flip per
+  frame (falling back to `DIRTYFB`, then `SETCRTC`). Plain kernel ioctls, no
+  libdrm. `--dri` picks the card, `--rotate` (`ROTATE` in the script) turns
+  the picture for a portrait mode. It reads the encoder from the raw MIDI port of the
   ALSA card `Surface` (wheel = CC 100 on channel 1, push = note 111). It also
   reads `KEY_POWER` from the `rk805 pwrkey` evdev device. It prints the chosen
   folder and exits, releasing the MIDI port. Text uses an embedded DejaVu Sans
