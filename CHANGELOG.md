@@ -13,6 +13,15 @@
   connector), mode 320×240, no rotation needed. The menu is visible, and
   Melodee and the stock firmware start from it. SampQOL still doesn't run on
   1.4 (no app after 60 s, SampleBoot starts the stock app).
+- **Smoother splash on the SPI panel of firmware 1.4.0.8.** The splash was
+  drawn in a few coarse steps there (17 frames in 2 s): every frame sent the
+  whole screen over SPI. During the splash only the band drawn since the
+  last frame is now sent (`DIRTYFB` with a clip), where the display driver
+  takes it; otherwise whole frames as before. The log now gives the time per
+  page flip and per partial update.
+  On a real MPC Sample with 1.4.0.8: 46 frames instead of 17; a whole frame
+  takes 52 ms over SPI, a partial update of 7 rows 1.9 ms on average
+  ([#8](https://github.com/pxcm/SampleBoot/issues/8)).
 
 ## 1.0.4
 

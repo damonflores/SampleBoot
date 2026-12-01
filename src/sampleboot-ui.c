@@ -665,11 +665,14 @@ static const char *opt_rotate = "auto";   /* auto, 0, 90, 180, 270 */
 
 static struct {
     int fd, w, h, rot, cur, pending, method;   /* method: 0 flip, 1 dirtyfb, 2 setcrtc */
+    int partial;                                /* DIRTYFB of a few rows: -1 not tried, 0 refused, 1 works */
+    double flip_t0, flip_sum, flip_max, part_sum, part_max;
+    int flips, parts, part_rows;
     uint32_t crtc, conn, fb_id[2], handle[2], pitch;
     uint64_t size;
     uint8_t *map[2];
     struct drm_mode_modeinfo mode;
-} kms = {.fd = -1};
+} kms = {.fd = -1, .partial = -1};
 
 static int xioctl(int fd, unsigned long req, void *arg) {
     int r;
@@ -700,7 +703,12 @@ static void kms_wait_flip(int ms) {
         ssize_t n = read(kms.fd, buf, sizeof buf);
         for (ssize_t o = 0; n > 0 && o + (ssize_t)sizeof(struct drm_event) <= n;) {
             struct drm_event *e = (struct drm_event *)(buf + o);
-            if (e->type == DRM_EVENT_FLIP_COMPLETE) kms.pending = 0;
+            if (e->type == DRM_EVENT_FLIP_COMPLETE && kms.pending) {
+                const struct drm_event_vblank *v = (const struct drm_event_vblank *)e;
+                double d = (e->length >= sizeof *v ? v->tv_sec + v->tv_usec / 1e6 : now_s()) - kms.flip_t0;
+                if (d >= 0 && d < 10) { kms.flips++; kms.flip_sum += d; if (d > kms.flip_max) kms.flip_max = d; }
+                kms.pending = 0;
+            }
             if (e->length < sizeof *e) break;
             o += e->length;
         }
@@ -833,31 +841,53 @@ static void display_open(void) {
 static void display_close(void) {
     if (fb_fd >= 0) close(fb_fd);
     fb_fd = -1;
-    if (kms.fd >= 0) { kms_wait_flip(100); kms_close(); }
+    if (kms.fd >= 0) {
+        kms_wait_flip(100);
+        if (kms.flips) logf_("kms: %d page flips, %.1f ms on average, %.1f ms at most", kms.flips,
+                             kms.flip_sum / kms.flips * 1000, kms.flip_max * 1000);
+        if (kms.parts) logf_("kms: %d partial updates (%d rows on average), %.1f ms on average, %.1f ms at most",
+                             kms.parts, kms.part_rows / kms.parts, kms.part_sum / kms.parts * 1000, kms.part_max * 1000);
+        kms_close();
+    }
+}
+
+/* Copies the rows sy0..sy1-1 of fb[] into buffer b, turned and centred as
+ * the mode needs; *bb gets the rectangle they cover on the screen. */
+static void kms_copy(int b, int sy0, int sy1, struct drm_clip_rect *bb) {
+    int vw = (kms.rot == 90 || kms.rot == 270) ? H : W, vh = (kms.rot == 90 || kms.rot == 270) ? W : H;
+    int ox = kms.w > vw ? (kms.w - vw) / 2 : 0, oy = kms.h > vh ? (kms.h - vh) / 2 : 0;
+    int x0 = kms.w, y0 = kms.h, x1 = 0, y1 = 0;
+    uint8_t *base = kms.map[b];
+    for (int sy = sy0; sy < sy1; sy++)
+        for (int sx = 0; sx < W; sx++) {
+            int dx, dy;
+            switch (kms.rot) {
+            case 90:  dx = H - 1 - sy; dy = sx;         break;
+            case 180: dx = W - 1 - sx; dy = H - 1 - sy; break;
+            case 270: dx = sy;         dy = W - 1 - sx; break;
+            default:  dx = sx;         dy = sy;
+            }
+            dx += ox; dy += oy;
+            if (dx >= kms.w || dy >= kms.h) continue;
+            ((uint32_t *)(base + (size_t)dy * kms.pitch))[dx] = fb[sy * W + sx] & 0xffffff;
+            if (dx < x0) x0 = dx;
+            if (dx >= x1) x1 = dx + 1;
+            if (dy < y0) y0 = dy;
+            if (dy >= y1) y1 = dy + 1;
+        }
+    if (x1 <= x0 || y1 <= y0) x0 = y0 = x1 = y1 = 0;
+    *bb = (struct drm_clip_rect){(unsigned short)x0, (unsigned short)y0, (unsigned short)x1, (unsigned short)y1};
 }
 
 static void kms_present(void) {
     int b = kms.method == 0 ? !kms.cur : kms.cur;
     kms_wait_flip(100);             /* buffer b may still be on screen until the last flip is done */
-    uint8_t *base = kms.map[b];
-    int vw = (kms.rot == 90 || kms.rot == 270) ? H : W, vh = (kms.rot == 90 || kms.rot == 270) ? W : H;
-    int ox = kms.w > vw ? (kms.w - vw) / 2 : 0, oy = kms.h > vh ? (kms.h - vh) / 2 : 0;
-    for (int y = 0; y < vh && y + oy < kms.h; y++) {
-        uint32_t *row = (uint32_t *)(base + (size_t)(y + oy) * kms.pitch) + ox;
-        for (int x = 0; x < vw && x + ox < kms.w; x++) {
-            int sx, sy;
-            switch (kms.rot) {
-            case 90:  sx = y;          sy = H - 1 - x; break;
-            case 180: sx = W - 1 - x;  sy = H - 1 - y; break;
-            case 270: sx = W - 1 - y;  sy = x;         break;
-            default:  sx = x;          sy = y;
-            }
-            row[x] = fb[sy * W + sx] & 0xffffff;
-        }
-    }
+    struct drm_clip_rect bb;
+    kms_copy(b, 0, H, &bb);
     if (kms.method == 0) {
         struct drm_mode_crtc_page_flip pf = {.crtc_id = kms.crtc, .fb_id = kms.fb_id[b], .flags = DRM_MODE_PAGE_FLIP_EVENT};
-        if (xioctl(kms.fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0) { kms.pending = 1; kms.cur = b; return; }
+        double t0 = now_s();
+        if (xioctl(kms.fd, DRM_IOCTL_MODE_PAGE_FLIP, &pf) == 0) { kms.pending = 1; kms.cur = b; kms.flip_t0 = t0; return; }
         logf_("kms: PAGE_FLIP: %s, trying DIRTYFB", strerror(errno));
         kms.method = 1;
         memcpy(kms.map[kms.cur], kms.map[b], kms.size);   /* draw on the buffer on screen from now on */
@@ -891,6 +921,29 @@ static void present(void) {
     }
 }
 
+/* Shows the rows y0..y1-1 of fb[] that changed since the last frame. On an
+ * SPI panel a whole frame takes tens of milliseconds to send, so where the
+ * driver takes DIRTYFB with a clip, only those rows are drawn, on the buffer
+ * on screen, and sent. Otherwise, or on /dev/fb0, the whole frame is shown. */
+static void present_rows(int y0, int y1) {
+    if (kms.fd < 0 || !kms.partial || y0 >= y1) { present(); return; }
+    kms_wait_flip(100);
+    struct drm_clip_rect bb;
+    kms_copy(kms.cur, y0 < 0 ? 0 : y0, y1 > H ? H : y1, &bb);
+    if (bb.x2 <= bb.x1) return;
+    struct drm_mode_fb_dirty_cmd dc = {.fb_id = kms.fb_id[kms.cur], .num_clips = 1, .clips_ptr = (uintptr_t)&bb};
+    double t0 = now_s();
+    if (xioctl(kms.fd, DRM_IOCTL_MODE_DIRTYFB, &dc) < 0) {
+        logf_("kms: partial updates refused (DIRTYFB: %s), drawing whole frames", strerror(errno));
+        kms.partial = 0;
+        present();
+        return;
+    }
+    double d = now_s() - t0;
+    kms.partial = 1; kms.parts++; kms.part_rows += y1 - y0; kms.part_sum += d;
+    if (d > kms.part_max) kms.part_max = d;
+}
+
 /* ------------------------------------------------------------------ splash */
 /* One frame of the splash: the first `rows` lines of the image, the rest in
  * its background colour, and a 2-line "beam" at the edge, as an old CRT
@@ -920,7 +973,13 @@ static void splash(int midi, int pwr) {
     for (;;) {
         double t = now_s() - t0;
         int rows = t >= SPLASH_REVEAL ? H : (int)(t / SPLASH_REVEAL * H);
-        if (rows != shown) { splash_frame(img, rows); present(); frames++; shown = rows; }
+        if (rows != shown) {
+            splash_frame(img, rows);
+            /* Only the band drawn since the last frame changed, with the beam
+             * below it (the old beam is under the new band). */
+            if (shown < 0) present(); else present_rows(shown, rows + 2);
+            frames++; shown = rows;
+        }
         if (t >= total) break;
         int wait = rows < H ? 15 : (int)((total - t) * 1000) + 1;
         struct pollfd p[2]; int np = 0;
