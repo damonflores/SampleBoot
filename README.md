@@ -86,16 +86,16 @@ starts from `autorun` should work. These are the ones known to work so far.
 
 | System | Firmware 1.3.0.12 | Firmware 1.4.0.8 | Checked by | Notes | From |
 |---|---|---|---|---|---|
-| Stock firmware | ✓ | ✓ | Tested | On 1.4, checked in the [Virtual MPC Sample](https://github.com/orrpunk-art/virtual-mpc-sample) emulator | Akai Professional |
+| Stock firmware | ✓ | ✓ | Tested; 1.4: user report | On 1.4, checked in the [Virtual MPC Sample](https://github.com/orrpunk-art/virtual-mpc-sample) emulator and on a real MPC | Akai Professional |
 | SampQOL OS | 0.1.4.7 – 0.4.2 | Not yet | Tested | 16 USB outputs: SampleBoot 1.0.1 or later | [beatops.io/sampqol](https://beatops.io/sampqol) |
-| Melodee | 0.1.0 – 0.10.3 | – | Tested | Update it by replacing its folder | [keremimo/melodee-sample](https://github.com/keremimo/melodee-sample) |
+| Melodee | 0.1.0 – 0.10.3 | 0.10.4 | Tested; 1.4: user report | Update it by replacing its folder | [keremimo/melodee-sample](https://github.com/keremimo/melodee-sample) |
 | MPC Simple | 1.0 Beta 1 – Beta 11 | – | Tested | | [mpcsimple.com](https://mpcsimple.com/) |
 | MPCTRACKER | 0.1.0 | – | Tested | Needs an empty `sampleboot.inplace` file in its folder (SampleBoot 1.0.2 or later) | [jeffwebb-to/mpc-sample-tracker](https://github.com/jeffwebb-to/mpc-sample-tracker) |
 | MPC 600 S | v1.7b – v2.0K | – | Tested | Needs an empty `sampleboot.inplace` file in its folder (SampleBoot 1.0.2 or later) | [LA-2500/MPC-600-S](https://github.com/LA-2500/MPC-600-S) |
 | Am MOD | r30d-beta3 – r31a | Not yet | Tested | Needs SampleBoot 1.0.3 or later | [AlekseyMalykh/am-mod](https://github.com/AlekseyMalykh/am-mod) |
 | DFOS | V.0.1.105 | – | Tested | | – |
 | ODDFORM | 1.2.0 beta | – | User report | | – |
-| Rhythmer OS | 0.2.0 – 0.3.0 | – | Tested | Keep its `Rhythmer` and `Samples` folders at the card root | [jazzyrhythmer.github.io/mpc-sample](https://jazzyrhythmer.github.io/mpc-sample/) |
+| Rhythmer OS | 0.2.0 – 0.3.0 | 0.3.0 | Tested; 1.4: user report | Keep its `Rhythmer` and `Samples` folders at the card root | [jazzyrhythmer.github.io/mpc-sample](https://jazzyrhythmer.github.io/mpc-sample/) |
 
 The firmware columns show the versions known to work. *Not yet*: the system
 itself runs only on 1.3.0.12 for now (SampQOL and Am MOD change the stock app
@@ -170,6 +170,13 @@ not yet on a real MPC: many thanks to its author, orrpunk-art. In the emulator,
 systems built on sample-base (Melodee, Rhythmer OS) stop when they look for
 the MPC's audio card, which the emulator doesn't have. If you try SampleBoot
 on a real MPC with firmware 1.4, please tell us how it goes.
+
+On a real MPC Sample with 1.4.0.8, a user ran the stock firmware, Melodee
+0.10.4 and Rhythmer OS 0.3.0 from SampleBoot's menu. The menu needs the
+DRM/KMS display ([#6](https://github.com/pxcm/SampleBoot/issues/6)): the
+1.4.0.8 kernel has no `/dev/fb0`. For Rhythmer OS, its `autorun` folder goes
+into `autorun/mods/` as usual and its `Rhythmer` folder at the card root; its
+own top-level `autorun.sh` is not needed.
 
 ### Updating SampleBoot
 
