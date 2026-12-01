@@ -1,27 +1,37 @@
 # Changelog
 
 
-## Unreleased
+## 1.0.5
 
+**Fixed**
 - **Menu visible on a real MPC with firmware 1.4.0.8** ([#6](https://github.com/pxcm/SampleBoot/issues/6)).
-  The 1.4.0.8 kernel has no `/dev/fb0`: the screen stays black while the
-  encoder and the beeps work. `sampleboot-ui` now falls back to DRM/KMS
+  The 1.4.0.8 kernel has no `/dev/fb0`: the screen stayed black while the
+  encoder and the beeps worked. `sampleboot-ui` now falls back to DRM/KMS
   (`/dev/dri/card*`, dumb buffers and page flips, as the stock app). The log
-  names the DRM driver, connector and mode. New: `--dri`, `--rotate`, and
-  `ROTATE` in `sampleboot.conf` (default `auto`).
-- Tested on a real MPC Sample with 1.4.0.8: DRM driver `st7796s` (SPI
-  connector), mode 320×240, no rotation needed. The menu is visible, and
-  Melodee and the stock firmware start from it. SampQOL still doesn't run on
-  1.4 (no app after 60 s, SampleBoot starts the stock app).
-- **Smoother splash on the SPI panel of firmware 1.4.0.8.** The splash was
-  drawn in a few coarse steps there (17 frames in 2 s): every frame sent the
-  whole screen over SPI. During the splash only the band drawn since the
-  last frame is now sent (`DIRTYFB` with a clip), where the display driver
-  takes it; otherwise whole frames as before. The log now gives the time per
-  page flip and per partial update.
-  On a real MPC Sample with 1.4.0.8: 46 frames instead of 17; a whole frame
-  takes 52 ms over SPI, a partial update of 7 rows 1.9 ms on average
-  ([#8](https://github.com/pxcm/SampleBoot/issues/8)).
+  names the DRM driver, connector and mode. Nothing changes on 1.3.0.12,
+  which still uses `/dev/fb0`.
+- **Smoother splash on the SPI panel of firmware 1.4.0.8**
+  ([#8](https://github.com/pxcm/SampleBoot/issues/8)). The splash was drawn
+  in a few coarse steps there (17 frames in 2 s): every frame sent the whole
+  screen over SPI. During the splash only the band drawn since the last
+  frame is now sent (`DIRTYFB` with a clip), where the display driver takes
+  it; otherwise whole frames as before. The log now gives the time per page
+  flip and per partial update.
+
+**Added**
+- `ROTATE` setting (default `auto`) and the `--dri` and `--rotate` options of
+  `sampleboot-ui`, for the DRM/KMS display.
+
+**Tested** on a real MPC Sample with 1.4.0.8 by fabiomorena, who also wrote
+these changes: DRM driver `st7796s` (SPI connector), mode 320×240, no
+rotation needed. The menu is visible, and the stock firmware, Melodee 0.10.4
+and Rhythmer OS 0.3.0 start from it. SampQOL still doesn't run on 1.4 (no
+app after 60 s, SampleBoot starts the stock app). Splash: 46 frames instead
+of 17; a whole frame takes 52 ms over SPI, a partial update of 7 rows 1.9 ms
+on average.
+
+**Known limit:** on 1.4.0.8 the screen is black for a moment between
+"Starting …" and the system you chose.
 
 ## 1.0.4
 

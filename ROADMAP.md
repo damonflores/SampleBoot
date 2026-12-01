@@ -63,6 +63,8 @@ are welcome in the [issues](https://github.com/pxcm/SampleBoot/issues).
 
 ## Done
 
+- **1.0.5:** the menu shows on a real MPC with firmware 1.4.0.8 (DRM/KMS
+  display), and the splash is smooth there. Thanks to fabiomorena.
 - **1.0.4:** stock firmware 1.4.0.8 next to 1.3.0.12, on the same card (with
   Developer Mode on, from an `autorun.sh` at the top of the card).
 - **Compatibility list** in the README and on the website: systems tested by
