@@ -46,6 +46,7 @@ are welcome in the [issues](https://github.com/pxcm/SampleBoot/issues).
   the MPC off, for example by taking the card out and putting it back in.
   Each OS would need to be stopped cleanly, without losing unsaved work, so
   this needs input from the OS authors first.
+  ([#4](https://github.com/pxcm/SampleBoot/issues/4))
 - **Browser interface over USB.** A page on the computer, reached over the
   USB cable at a fixed address, to manage SampleBoot: install a system from
   its zip, rename or hide entries, edit the theme on the real screen.
