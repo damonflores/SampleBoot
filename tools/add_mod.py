@@ -9,8 +9,9 @@ from their release zips:
   python3 add_mod.py /Volumes/MPC some-os.zip --name "Some OS 1.0"
 
 Doing it by hand works just as well: copy the release's "autorun" folder and
-"autorun.sh" file to the card, then copy each OS's "autorun" folder into
-autorun/mods/<name>.
+"autorun.sh" file to the card, then copy each OS's release folder as it is
+(its "autorun" folder, with its "autorun.sh" if it has one) into
+autorun/mods/<name>/.
 """
 import argparse, datetime, os, re, shutil, sys, zipfile
 from pathlib import Path
@@ -90,13 +91,18 @@ def has_script(folder):
     return (folder / "autorun.sh").is_file()
 
 
+def is_os(p):
+    """An OS folder in autorun/mods: a release copied as it is, or its autorun folder alone."""
+    return has_script(p / "autorun") or has_script(p)
+
+
 def guess_name(files, src, top=""):
     for n in files:
         if n.endswith("/VERSION") and n.count("/") == 1:      # sample-base apps such as Melodee
             ver = files[n]().decode(errors="ignore").split()[0].lstrip("vV")
             return f"{n.split('/')[0].capitalize()} {ver}"
     m = re.search(r"v?(\d+\.\d+\.\d+)", src.name)
-    if "mpcqol.so" in files:
+    if any(re.fullmatch(r"mpcqol[-\w]*\.so", n) for n in files):
         return f"SampQOL {m.group(1)}" if m else "SampQOL"
     if top:                                                   # the package's own folder, e.g. MPC-Simple-1.0-Beta-2
         return re.sub(r"[-_]+", " ", top).strip()
@@ -120,6 +126,11 @@ def add(card, src, name):
                  if n.startswith(parent) and not n.startswith(pre) and not n.endswith("/")
                  and "/" in n[len(parent):]}
         top = pre.split("/")[0] if pre.count("/") > 1 else ""
+        # A release whose autorun folder has the files the firmware runs at the
+        # top of the card next to it (SampQOL 0.5.0: autorun.sh) is copied as
+        # it is: those files go to mods/<name>/, the folder to mods/<name>/autorun/.
+        tops = {n[len(parent):]: (lambda n=n: z.read(n)) for n in names
+                if n.startswith(parent) and "/" not in n[len(parent):] and n != parent}
     elif src.is_dir():
         root = src if (src / "autorun.json").exists() or (src / "autorun.sh").exists() else src / "autorun"
         if not has_script(root):
@@ -130,18 +141,25 @@ def add(card, src, name):
                  for d in root.parent.iterdir() if d.is_dir() and d != root and root.name == "autorun"
                  for p in d.rglob("*") if p.is_file()}
         top = ""
+        tops = {p.name: (lambda p=p: p.read_bytes()) for p in root.parent.iterdir()
+                if p.is_file() and root.name == "autorun"}
     else:
         sys.exit(f"{src}: expected a zip file or a folder")
     files = {r: f for r, f in files.items() if not r.split("/")[-1].startswith("._")}
     extra = {r: f for r, f in extra.items() if not r.split("/")[-1].startswith("._")}
+    tops = {r: f for r, f in tops.items() if not r.startswith(".") and r.lower().endswith(".sh")}
+    release = "autorun.sh" in tops and (pre.rstrip("/").rpartition("/")[2] if src.is_file() else root.name) == "autorun"
     name = (name or guess_name(files, src, top)).strip().replace("/", "-")
     if not name or name[0] in "._":
         sys.exit(f"bad folder name: {name!r}")
     dest = card / "autorun" / "mods" / name
     if dest.exists():
         shutil.rmtree(dest)
+    for r, get in tops.items() if release else ():
+        (dest / r).parent.mkdir(parents=True, exist_ok=True)
+        (dest / r).write_bytes(get())
     for r, get in files.items():
-        p = dest / r
+        p = dest / ("autorun/" + r if release else r)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(get())
     print(f"+ autorun/mods/{name}")
@@ -169,7 +187,7 @@ def main():
     for s in a.sources:
         add(card, s, a.name)
     mods = sorted(p.name for p in (card / "autorun" / "mods").iterdir()
-                  if p.is_dir() and has_script(p) and p.name[0] not in "._")
+                  if p.is_dir() and is_os(p) and p.name[0] not in "._")
     print("\nMenu at the next power-on:\n  AKAI firmware")
     for m in mods:
         print(f"  {m}")

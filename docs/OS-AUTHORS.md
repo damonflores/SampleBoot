@@ -8,13 +8,20 @@ with SampleBoot. Questions and ideas are welcome in the
 
 ## How SampleBoot runs your system
 
-Your release's `autorun` folder goes, unchanged, into
-`<card>/autorun/mods/<any name>/`. At power-on SampleBoot runs the start
-script named in your `autorun.json` (`scripts[].path`), as the MPC's firmware
-would, from that folder. So:
+Since SampleBoot 1.0.6, what your release puts at the top of the card goes,
+unchanged, into `<card>/autorun/mods/<any name>/`: your `autorun` folder and,
+if you ship one, your top-level `autorun.sh`. At power-on SampleBoot runs the
+start script named in your `autorun.json` (`scripts[].path`), as the MPC's
+firmware would, from `mods/<name>/autorun/`. So:
 
-- your script's folder is `<card>/autorun/mods/<name>/`, not `<card>/autorun/`;
-- "the folder above your own" is `<card>/autorun/mods/`, not the card root.
+- your script's folder is `<card>/autorun/mods/<name>/autorun/`, not
+  `<card>/autorun/`;
+- "the folder above your own" is `<card>/autorun/mods/<name>/`, which holds
+  your own top-level `autorun.sh`, but not the rest of the card root.
+
+Users can still copy only your `autorun` folder into `mods/<name>/`, as before
+1.0.6: then your script's folder is `mods/<name>/` and the folder above is
+`mods/`.
 
 ## 1. Find your own folder from the script
 
@@ -104,9 +111,11 @@ Put these in your `autorun` folder; the firmware ignores them:
 
 On firmware 1.4 the MPC starts only an `autorun.sh` at the top of the card
 (with Developer Mode on). SampleBoot ships that file for the card, so under
-SampleBoot your top-level `autorun.sh` is not used: only your `autorun`
-folder is copied into `autorun/mods/<name>/`. Keep everything your system needs
-to start in the `autorun` folder, and have the top-level file only start
+SampleBoot your top-level `autorun.sh` is not what the MPC starts: it sits in
+`autorun/mods/<name>/`, and SampleBoot starts your `autorun` folder's script.
+If that script checks or runs `../autorun.sh` (SampQOL 0.5.0 does), it finds
+yours there. Simplest is still to keep everything your system needs in the
+`autorun` folder, and have the top-level file only start
 `autorun/autorun.sh`, as SampleBoot, sample-base and Melodee do.
 
 SampleBoot starts your script with `SAMPLE_BASE_ASKED=1`, as sample-base's own
@@ -115,8 +124,8 @@ that variable tells it the start was asked for.
 
 ## 8. Test it and tell us
 
-1. Copy your `autorun` folder to `<card>/autorun/mods/MySystem/` on a card
-   with SampleBoot.
+1. Copy your release's `autorun` folder (and your top-level `autorun.sh`, if
+   you ship one) to `<card>/autorun/mods/MySystem/` on a card with SampleBoot.
 2. Start it from the menu. `autorun/sampleboot/last-boot.log` shows the start
    script SampleBoot found and when your app took over the surface.
 3. Check that settings, projects, the file browser and the USB features work

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.0.6
+
+**Added**
+- **Release folders as they are.** Copy what an OS release puts at the top of
+  the card (its `autorun` folder and its `autorun.sh`) into
+  `autorun/mods/<name>/`. SampleBoot finds the system in
+  `mods/<name>/autorun/` and starts it from there, so the folder above its
+  own holds its own top-level files. Needed for SampQOL OS 0.5.0, whose
+  `autorun/autorun.sh` checks and runs the `autorun.sh` in the folder above
+  ([SampQOL #122](https://github.com/snarebes/SampQOL-OS/issues/122)). Idea
+  by tomm223.
+- Name and image of such a system are looked for in its `autorun` folder,
+  then in `mods/<name>/`. `sampleboot.inplace` works in either place.
+
+**Changed**
+- `ROOT_FILES` (SampQOL's `mpcqol.conf`) are shown in the folder above the
+  system's own: `mods/<name>/` for a release copied as it is, `mods/` as before
+  otherwise.
+- `add_mod.py` copies a release with a top-level `autorun.sh` as it is.
+- Compatibility list: newly tested on 1.3.0.12: SampQOL OS 0.5.0, Melodee
+  0.11.0, MPC Simple 1.0 Beta 14, MPCTRACKER 0.1.1, MPC 600 S v2.0N, Am MOD
+  r32c, DFOS V.0.2.0. MPCTRACKER 0.1.1 no longer needs `sampleboot.inplace`.
+
+An OS's `autorun` folder alone, copied into `mods/` and renamed, works as
+before.
 
 ## 1.0.5
 

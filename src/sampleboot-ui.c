@@ -53,7 +53,7 @@
 #define MAX_ENTRIES 64
 #define BAR 46        /* height of the top and bottom bars */
 #define CONFIRM_S 10  /* the switch-off question goes back to the menu after this */
-#define VERSION "1.0.5"
+#define VERSION "1.0.6"
 #define ARROW_H 18      /* height of the browse arrows, px */
 #define ARROW_SW 2.0    /* their stroke width, px */
 #define SPLASH_REVEAL 0.8  /* seconds the splash takes to appear, line by line */
@@ -323,15 +323,25 @@ static void scan_entries(void) {
     int first = n_entries;
     while ((e = readdir(d)) && n_entries < MAX_ENTRIES) {
         if (e->d_name[0] == '.' || e->d_name[0] == '_') continue;
-        char dir[1024], script[512];
-        snprintf(dir, sizeof dir, "%s/%s", path, e->d_name);
-        if (entry_script(dir, script, sizeof script)) continue;
+        char top[1024], dir[1100], script[512];
+        snprintf(top, sizeof top, "%s/%s", path, e->d_name);
+        /* A release copied as it is: mods/<name>/autorun.sh and
+         * mods/<name>/autorun/. The system runs from its autorun folder, so
+         * the folder above its own holds the release's top-level files. */
+        snprintf(dir, sizeof dir, "%s/autorun", top);
+        int release = !entry_script(dir, script, sizeof script);
+        if (!release) {
+            snprintf(dir, sizeof dir, "%s", top);
+            if (entry_script(dir, script, sizeof script)) continue;
+        }
         entry_t *m = &entries[n_entries++];
         snprintf(m->id, sizeof m->id, "%s", e->d_name);
         read_label(dir, m->label, sizeof m->label);
+        if (!m->label[0] && release) read_label(top, m->label, sizeof m->label);
         if (!m->label[0]) snprintf(m->label, sizeof m->label, "%s", e->d_name);
         find_image(dir, "sampleboot", 1, m->image, sizeof m->image);
-        snprintf(m->script, sizeof m->script, "%s", script);
+        if (!m->image[0] && release) find_image(top, "sampleboot", 0, m->image, sizeof m->image);
+        snprintf(m->script, sizeof m->script, "%s%s", release ? "autorun/" : "", script);
     }
     closedir(d);
     qsort(&entries[first], n_entries - first, sizeof(entry_t), cmp_entry);

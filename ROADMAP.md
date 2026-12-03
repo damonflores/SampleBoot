@@ -27,10 +27,6 @@ are welcome in the [issues](https://github.com/pxcm/SampleBoot/issues).
 - **SD card over USB.** Show the card to a computer over the USB cable, as the
   custom OSes do, to add, change or remove systems and files without taking
   the card out. The menu reloads when you're done.
-- **Release folders as they are.** If a system's folder has no `autorun.sh`
-  inside, SampleBoot also looks one level down, in
-  `mods/<name>/autorun/`. You can drop in the folder from a release zip
-  without moving its files around.
 
 ### Look
 
@@ -63,6 +59,9 @@ are welcome in the [issues](https://github.com/pxcm/SampleBoot/issues).
 
 ## Done
 
+- **1.0.6:** release folders as they are (`mods/<name>/autorun.sh` and
+  `mods/<name>/autorun/`), brought forward from 1.1.0 for SampQOL OS 0.5.0.
+  Idea by tomm223.
 - **1.0.5:** the menu shows on a real MPC with firmware 1.4.0.8 (DRM/KMS
   display), and the splash is smooth there. Thanks to fabiomorena.
 - **1.0.4:** stock firmware 1.4.0.8 next to 1.3.0.12, on the same card (with

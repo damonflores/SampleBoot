@@ -103,7 +103,18 @@ sync
 
 [ "$id" = stock ] && stock
 M="$MODS/$id"
-S=$("$RUN/sampleboot-ui" --script "$M") || { log "no start script in mods/$id"; stock; }
+# A release copied as it is (mods/<name>/autorun.sh and mods/<name>/autorun/)
+# runs from its autorun folder: the folder above its own is then its release
+# folder, where it finds its own top-level files (SampQOL 0.5.0 checks and runs
+# its top-level autorun.sh from there).
+ABOVE="$MODS"
+if S=$("$RUN/sampleboot-ui" --script "$M/autorun"); then
+    ABOVE="$M"
+    M="$M/autorun"
+    id="$id/autorun"
+else
+    S=$("$RUN/sampleboot-ui" --script "$M") || { log "no start script in mods/$id"; stock; }
+fi
 
 # An OS that works out the card as "the folder above its own" (MPCTRACKER
 # passes it to its app as --card) would take autorun/mods/ for the card. Such
@@ -112,7 +123,7 @@ S=$("$RUN/sampleboot-ui" --script "$M") || { log "no start script in mods/$id"; 
 # without SampleBoot. Not done for every OS: OSes that find the card in
 # /proc/mounts, as MPC Simple does, would take the bound autorun/ for the
 # card. The binding ends at power-off; this log stays open across it.
-if [ -e "$M/sampleboot.inplace" ]; then
+if [ -e "$M/sampleboot.inplace" ] || { [ "$ABOVE" != "$MODS" ] && [ -e "$ABOVE/sampleboot.inplace" ]; }; then
     if mount --bind "$M" "$DIR" 2>/dev/null; then
         log "mods/$id runs from autorun/ (sampleboot.inplace)"
         M="$DIR"
@@ -125,11 +136,12 @@ fi
 # folder above their own", which is the card root only when they sit in
 # autorun/. SampQOL 0.3.0 does so with mpcqol.conf, and turns its 16 USB
 # outputs on from it. Each file of ROOT_FILES found at the card root is shown
-# in mods/ too, by binding the file itself: the OS reads and writes the one at
+# in the folder above the OS's own (mods/, or mods/<name>/ for a release
+# copied as it is) too, by binding the file itself: the OS reads and writes the one at
 # the card root. (Binding the OS's whole folder over autorun/ would also do,
 # but OSes that find the card in /proc/mounts, as MPC Simple does, would then
 # take autorun/ for the card.) The binding ends at power-off; the first time,
-# a copy of the file is left in mods/ to bind onto.
+# a copy of the file is left there to bind onto.
 # Not for an OS that runs from autorun/ (sampleboot.inplace): the folder above
 # its own is the card root, so it finds these files there by itself, and an
 # extra writable mount would only get in its way (Am MOD refuses to start
@@ -138,12 +150,13 @@ CARD=${DIR%/*}
 if [ "$M" = "$DIR" ]; then
     [ -n "$ROOT_FILES" ] && log "mods/$id runs from autorun/: ROOT_FILES not needed"
 else
+    A=${ABOVE#"$DIR/"}
     for f in $ROOT_FILES; do
         [ -f "$CARD/$f" ] || continue
-        { [ -f "$MODS/$f" ] || cp "$CARD/$f" "$MODS/$f"; } 2>/dev/null &&
-            mount --bind "$CARD/$f" "$MODS/$f" 2>/dev/null &&
-            log "$f: the card root's file shown in mods/" ||
-            log "$f: could not show the card root's file in mods/"
+        { [ -f "$ABOVE/$f" ] || cp "$CARD/$f" "$ABOVE/$f"; } 2>/dev/null &&
+            mount --bind "$CARD/$f" "$ABOVE/$f" 2>/dev/null &&
+            log "$f: the card root's file shown in $A/" ||
+            log "$f: could not show the card root's file in $A/"
     done
 fi
 log "running mods/$id/$S"

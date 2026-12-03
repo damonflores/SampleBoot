@@ -67,7 +67,13 @@ and using it, see the [README](../README.md).
   `scripts[].path` of its `autorun.json` that names a file in the folder, as
   the firmware reads it (MPC Simple: `launcher.sh`), else `autorun.sh`
   (Melodee, SampQOL OS). Absolute paths and `..` are refused.
-  `sampleboot-ui --script DIR` prints it.
+  `sampleboot-ui --script DIR` prints it. A release copied as it is
+  (`mods/<name>/autorun.sh` and `mods/<name>/autorun/`, since 1.0.6) is
+  looked for first: when `mods/<name>/autorun/` holds a start script, the OS
+  runs from there, so the folder above its own is `mods/<name>/` with the
+  release's top-level files (SampQOL 0.5.0's `autorun/autorun.sh` checks the
+  hash of `../autorun.sh` and runs it). Name and image are looked for in
+  `mods/<name>/autorun/` first, then in `mods/<name>/`.
 - The script then runs the chosen OS's own start script, unchanged, or
   restarts `ac50.service` for stock. OSes find their card from their own
   path or `/proc/mounts` (MPC Simple takes the longest mount point that holds
@@ -75,7 +81,9 @@ and using it, see the [README](../README.md).
 - One exception: SampQOL 0.3.0 keeps `mpcqol.conf` at the card root but its
   start script reads it from `${DIR%/*}`, the folder above its own, and turns
   its 16 USB outputs on from it. For each name in `ROOT_FILES` found at the
-  card root, the script binds that file onto `autorun/mods/<name>` (copying it
+  card root, the script binds that file into the folder above the OS's own
+  (onto `autorun/mods/<file>`, or `autorun/mods/<os>/<file>` for a release
+  copied as it is) (copying it
   there the first time, to have a file to bind onto), so the OS reads and
   writes the real one. A bind of the whole OS folder over `autorun` was tried
   in a 1.0.1 build and dropped as the default: it adds `<card>/autorun` to
@@ -109,7 +117,8 @@ and using it, see the [README](../README.md).
         last                      last choice
         last-boot.log             log of the last boot
         boot-history.log          logs of the boots before it (BOOT_HISTORY, default 10)
-      mods/<name>/                one OS each: its own autorun folder, unchanged
+      mods/<name>/                one OS each: its release as it is (autorun.sh, autorun/),
+                                  or its autorun folder alone, unchanged
 
 ## Building
 
