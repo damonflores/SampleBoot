@@ -31,10 +31,14 @@ The card root is the mount point that holds your folder. Read it from
 `/proc/mounts` writes a space as `\040`, and card names can contain spaces:
 
 ```sh
-CARD=$(awk -v d="$D/" '{ m = $2; gsub(/\\040/, " ", m) }
-    m != "/" && index(d, m "/") == 1 && length(m) > n { n = length(m); c = m }
+CARD=$(D="$D/" awk '{ m = $2; gsub(/\\040/, " ", m) }
+    m != "/" && index(ENVIRON["D"], m "/") == 1 && length(m) > n { n = length(m); c = m }
     END { print c }' /proc/mounts)
 ```
+
+The folder reaches awk through `ENVIRON`, not `-v`: `-v` reads backslashes
+in the value as escapes, so a path with a backslash would change on the way.
+Thanks to jeffwebb-to (MPCTRACKER) for this.
 
 This works from `autorun/`, from `autorun/mods/<name>/` and from any other
 place. `CARD=$(dirname "$D")` or `${D%/*}` only work when your folder is
