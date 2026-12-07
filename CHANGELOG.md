@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**Changed**
+- `LICENSE` and `LICENSE-DejaVu.txt` are also in `autorun/sampleboot/`, so
+  they stay with the card files when an installer copies only those (MPC SXL's
+  installer does).
+- Compatibility list: MPC SXL alpha.0.1.0 starts from SampleBoot (tested on
+  1.3.0.12), with a section on setting it up.
+
 ## 1.0.6
 
 **Added**

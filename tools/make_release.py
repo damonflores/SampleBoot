@@ -63,6 +63,10 @@ def main():
     shutil.copyfile(ROOT / "LICENSE", out / "LICENSE")
     shutil.copyfile(ROOT / "CHANGELOG.md", out / "CHANGELOG.md")
     shutil.copyfile(ROOT / "fonts" / "LICENSE-DejaVu.txt", out / "LICENSE-DejaVu.txt")
+    # The licences travel with the card files too, for installers that copy
+    # only the autorun folder.
+    shutil.copyfile(ROOT / "LICENSE", ar / "sampleboot" / "LICENSE")
+    shutil.copyfile(ROOT / "fonts" / "LICENSE-DejaVu.txt", ar / "sampleboot" / "LICENSE-DejaVu.txt")
     z = out.parent / (name + ".zip")
     with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
         for p in sorted(out.rglob("*")):
