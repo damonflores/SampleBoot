@@ -96,7 +96,7 @@ starts from `autorun` should work. These are the ones known to work so far.
 | DFOS | V.0.1.105 – V.0.2.0 | – | Tested | | – |
 | ODDFORM | 1.2.0 beta | – | User report | | – |
 | Rhythmer OS | 0.2.0 – 0.3.0 | 0.3.0 | Tested; 1.4: user report | Keep its `Rhythmer` and `Samples` folders at the card root | [jazzyrhythmer.github.io/mpc-sample](https://jazzyrhythmer.github.io/mpc-sample/) |
-| MPC SXL | alpha.0.1.0 | – | Tested | Install it with the Sample Boot option of its installer, or see [MPC SXL](#mpc-sxl) | [mpcsxl.com](https://mpcsxl.com) |
+| MPC SXL | alpha.0.1.0 | – | Tested | Install it with the SampleBoot option of its installer, or see [MPC SXL](#mpc-sxl) | [mpcsxl.com](https://mpcsxl.com) |
 
 The firmware columns show the versions known to work. *Not yet*: the system
 itself runs only on 1.3.0.12 for now (Am MOD changes the stock app of
@@ -112,7 +112,7 @@ and it goes on the list.
 ### MPC SXL
 
 MPC SXL starts from SampleBoot since alpha.0.1.0. Its installer on
-[mpcsxl.com](https://mpcsxl.com) has a **Sample Boot** option that sets it up
+[mpcsxl.com](https://mpcsxl.com) has a **SampleBoot** option that sets it up
 in `autorun/mods/SXL/` (and installs SampleBoot too, on a card that doesn't
 have it yet). To set it up by hand:
 
